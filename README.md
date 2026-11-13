@@ -4,6 +4,7 @@
 
 Documentacion - https://drive.google.com/drive/folders/1W3xtPNuVMlD9KfL1pCW4qMHRBYVVNFG8?usp=share_link
 
+
 """
 FileEditor.py
 
@@ -13,12 +14,69 @@ DataFileEditorWindow is the window that Application opens with "Open data files 
 """
 import json
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog, font
+from tkinter import ttk, filedialog, font
 from pathlib import Path
 
 from Constants import *
 from Theme import THEME
 from Widgets import place_window
+
+
+class EditorDialog(tk.Toplevel):
+    """ Message window of the editor: every one has the same size (unlike the system ones, which fit their text).
+
+    kind: "info", "warning", "error" (an OK button) or "ask" (Yes / No / Cancel).
+    Use EditorDialog.show(...): it waits until the window is closed and returns the answer
+    (True / False / None for "ask", None for the rest).
+    """
+    WIDTH, HEIGHT = 440, 170
+    _ICONS = {"info": ("i", "#2f6fbf"), "warning": ("!", "#c98a00"), "error": ("x", "#c0392b"), "ask": ("?", "#2f6fbf")}
+
+    def __init__(self, parent: tk.Misc, kind: str, title: str, message: str):
+        super().__init__(parent)
+        self.answer = None
+        self.title(title)
+        self.iconbitmap(PATH_TO_ICON)
+        self.resizable(False, False)
+        self.transient(parent.winfo_toplevel())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)  # closing it = Cancel / OK
+
+        symbol, color = self._ICONS[kind]
+        body = tk.Frame(self)
+        body.pack(fill="both", expand=True, padx=15, pady=(15, 5))
+        tk.Label(body, text=symbol, font=("Verdana", 18, "bold"), fg=color, width=2).pack(side="left", anchor="n")
+        tk.Label(body, text=message, justify="left", anchor="nw", wraplength=self.WIDTH - 90).pack(
+            side="left", fill="both", expand=True, padx=(10, 0))
+
+        buttons = tk.Frame(self)
+        buttons.pack(side="bottom", anchor="e", padx=15, pady=(5, 15))
+        choices = [("Yes", True), ("No", False), ("Cancel", None)] if kind == "ask" else [("OK", None)]
+        for i, (text, value) in enumerate(choices):
+            button = ttk.Button(buttons, text=text, width=10, command=lambda v=value: self._choose(v))
+            button.grid(row=0, column=i, padx=(5, 0))
+            if i == 0:
+                button.focus_set()
+        self.bind("<Return>", lambda e=None: self._choose(choices[0][1]))
+        self.bind("<Escape>", lambda e=None: self._choose(None))
+
+        # Same size every time, centered on the window that opened it
+        top = parent.winfo_toplevel()
+        x = top.winfo_rootx() + (top.winfo_width() - self.WIDTH) // 2
+        y = top.winfo_rooty() + (top.winfo_height() - self.HEIGHT) // 3
+        self.geometry(f"{self.WIDTH}x{self.HEIGHT}+{max(0, x)}+{max(0, y)}")
+
+    def _choose(self, value):
+        if not self.winfo_exists():
+            return  # already closed (e.g. Enter and a click at the same time)
+        self.answer = value
+        self.destroy()
+
+    @classmethod
+    def show(cls, parent: tk.Misc, kind: str, title: str, message: str):
+        dialog = cls(parent, kind, title, message)
+        dialog.grab_set()  # modal: the editor waits for the answer
+        dialog.wait_window()
+        return dialog.answer
 
 
 class DataFileEditorWindow(tk.Toplevel):
@@ -31,7 +89,7 @@ class DataFileEditorWindow(tk.Toplevel):
         self.iconbitmap(PATH_TO_ICON)
         self.resizable(False, False)
 
-        self.editor = FileEditor(self, dir_path, 20, 60)
+        self.editor = FileEditor(self, dir_path, 20, 46)
         self.editor.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
@@ -72,7 +130,7 @@ class SearchBar(tk.Frame):
 
         self._matches: list[str] = []  # start position of every match
         self._match_idx = -1
-        self._matches_label = tk.Label(search_grid, text="", fg=COLOR_GRAY, width=18, anchor="w")
+        self._matches_label = tk.Label(search_grid, text="", fg=COLOR_GRAY, width=16, anchor="w")
         entry.bind("<Return>", self._next_match)  # Enter: go to the next match
 
         label.grid(row=0, column=0, sticky="nsew", pady=5)
@@ -105,7 +163,7 @@ class SearchBar(tk.Frame):
             self._matches.append(pos)
             start_pos = end_pos
         n = len(self._matches)
-        self._matches_label.config(text=f"{n} match{'es' if n != 1 else ''} (Enter: next)" if n else "No matches")
+        self._matches_label.config(text=f"{n} match{'es' if n != 1 else ''}" if n else "No matches")
         if self._matches:
             self._next_match()  # show the first one
 
@@ -117,7 +175,7 @@ class SearchBar(tk.Frame):
         self._text.tag_remove("sel", "1.0", tk.END)
         self._text.tag_add("sel", pos, f"{pos} + {len(self._search_string.get())}c")
         self._text.see(pos)
-        self._matches_label.config(text=f"{self._match_idx + 1} / {len(self._matches)} (Enter: next)")
+        self._matches_label.config(text=f"{self._match_idx + 1} / {len(self._matches)}  (Enter: next)")
 
 
 class FileEditor(tk.Frame):
@@ -143,10 +201,10 @@ class FileEditor(tk.Frame):
         file_txt = tk.Label(select_file_grid, text="File:", bd=0)
         file_txt.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
         file_path_text = tk.StringVar()
-        self._file_entry = ttk.Entry(select_file_grid, textvariable=file_path_text, width=30)
+        self._file_entry = ttk.Entry(select_file_grid, textvariable=file_path_text, width=32)
         self._file_entry.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
         self._file_entry["state"] = "readonly"
-        open_file_button = ttk.Button(select_file_grid, text="Browse...", width=20, command=self._open_file)
+        open_file_button = ttk.Button(select_file_grid, text="Browse...", width=12, command=self._open_file)
         open_file_button.grid(row=0, column=2, sticky="nsew", padx=5, pady=5)
 
         # Text
@@ -162,22 +220,30 @@ class FileEditor(tk.Frame):
         # Search Bar
         search_grid = tk.LabelFrame(self, bd=0)
         search_grid.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=5)
-        search_bar = SearchBar(search_grid, self._text_area, 60)
+        search_bar = SearchBar(search_grid, self._text_area, 28)
         search_bar.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
 
         # Bottom Buttons
         button_grid = tk.LabelFrame(self, bd=0)
         button_grid.grid(row=3, column=0, sticky="nsew", padx=5, pady=5)
-        save_changes_button = ttk.Button(button_grid, text="Save: Ctrl+S", width=20, command=self._save_file)
+        save_changes_button = ttk.Button(button_grid, text="Save: Ctrl+S", width=14, command=self._save_file)
         save_changes_button.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
-        undo_button = ttk.Button(button_grid, text="Undo: Ctrl+Z", width=20, command=self._safe_undo)
+        undo_button = ttk.Button(button_grid, text="Undo: Ctrl+Z", width=14, command=self._safe_undo)
         undo_button.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
-        redo_button = ttk.Button(button_grid, text="Redo: Ctrl+Y", width=20, command=self._safe_redo)
+        redo_button = ttk.Button(button_grid, text="Redo: Ctrl+Y", width=14, command=self._safe_redo)
         redo_button.grid(row=0, column=2, sticky="nsew", padx=5, pady=5)
 
         for i in range(4):
             self.columnconfigure(i, weight=1)
             self.rowconfigure(i, weight=1)
+
+        # Ctrl+Z / Ctrl+Y as the buttons say, wherever the focus is in the editor window (also with Caps Lock on).
+        # On the text box itself they replace Tk's own bindings ("break"), so each key undoes/redoes only once
+        for keys, action in ((("<Control-z>", "<Control-Z>"), self._safe_undo),
+                             (("<Control-y>", "<Control-Y>"), self._safe_redo)):
+            for key in keys:
+                self._text_area.bind(key, lambda e, a=action: (a(), "break")[1])
+                self.master.bind(key, lambda e, a=action: a())
 
     def _open_file(self):
         if not self.confirm_discard():
@@ -187,33 +253,36 @@ class FileEditor(tk.Frame):
             parent=self, initialdir=self._path,
             filetypes=[("JSON Files", "*.json"), ("All files", "*.*")]
         )
-        if file_path:
-            try:
-                with open(file_path, "r", encoding="utf-8") as f:
-                    raw_text = f.read()
+        if not file_path:
+            return
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                raw_text = f.read()
+        except Exception as e:
+            EditorDialog.show(self, "error", "Error", f"Could not open file:\n{e}")
+            return
 
-                self._text_area["state"] = "normal"
-                self._text_area.config(bg=THEME.field)
-                self._text_area.delete("1.0", tk.END)
-                self._current_file = file_path
-                self._file_entry["state"] = "normal"
-                self._file_entry.delete(0, tk.END)
-                self._file_entry.insert(0, self._shown_name(file_path))
-                self._file_entry["state"] = "readonly"
+        json_error = None
+        try:
+            text = json.dumps(json.loads(raw_text), indent=4, ensure_ascii=False)
+        except json.JSONDecodeError as e:
+            text, json_error = raw_text, e  # shown as it is, with a warning
 
-                try:
-                    json_data = json.loads(raw_text)
-                    self._text_area.insert("1.0", json.dumps(json_data, indent=4, ensure_ascii=False))
-                except json.JSONDecodeError as e:
-                    self._text_area.insert("1.0", raw_text)
-                    messagebox.showwarning(
-                        "Warning",
-                        f"Loading a file with JSON formatting errors:\n{e}", parent=self
-                    )
-                self._text_area.edit_reset()  # Ctrl+Z must not undo the loading of the file
-                self._text_area.edit_modified(False)
-            except Exception as e:
-                messagebox.showerror("Error", f"Could not open file:\n{e}", parent=self)
+        self._text_area["state"] = "normal"
+        self._text_area.config(bg=THEME.field)
+        self._text_area.delete("1.0", tk.END)
+        self._text_area.insert("1.0", text)
+        self._text_area.edit_reset()  # Ctrl+Z must not undo the loading of the file
+        self._text_area.edit_modified(False)
+        self._current_file = file_path
+        self._file_entry["state"] = "normal"
+        self._file_entry.delete(0, tk.END)
+        self._file_entry.insert(0, self._shown_name(file_path))
+        self._file_entry["state"] = "readonly"
+
+        # The warning goes last: while it is open the windows can be closed, so nothing may be used after it
+        if json_error:
+            EditorDialog.show(self, "warning", "Warning", f"Loading a file with JSON formatting errors:\n{json_error}")
 
     def _shown_name(self, file_path: str) -> str:
         """ Path relative to "Path to data files" when the file is inside it, the full path otherwise"""
@@ -235,23 +304,30 @@ class FileEditor(tk.Frame):
         raw_content = self._text_area.get("1.0", tk.END).strip()
         try:
             json_data = json.loads(raw_content)
+        except json.JSONDecodeError as e:  # invalid JSON: saved anyway, exactly as written, with a warning
+            json_data, json_error = None, e
+        try:
             with open(self._current_file, "w", encoding="utf-8") as f:
-                json.dump(json_data, f, indent=4, ensure_ascii=False)  # accents and ñ kept as they are
-            self._text_area.edit_modified(False)
-            messagebox.showinfo("Info", "File saved", parent=self)
-            return True
-        except json.JSONDecodeError as e:
-            messagebox.showerror("Error", f"Could not save file:\n{e}", parent=self)
+                if json_data is None:
+                    f.write(raw_content + "\n")
+                else:
+                    json.dump(json_data, f, indent=4, ensure_ascii=False)  # accents and ñ kept as they are
+        except OSError as e:
+            EditorDialog.show(self, "error", "Error", f"Could not save file:\n{e}")
             return False
+        self._text_area.edit_modified(False)
+        if json_data is None:
+            EditorDialog.show(self, "warning", "Warning", f"File saved, but it has JSON formatting errors:\n{json_error}")
+        else:
+            EditorDialog.show(self, "info", "Info", "File saved")
+        return True
 
     def confirm_discard(self) -> bool:
         """ Before closing the editor or opening another file: True if there are no unsaved changes or the user
         saved/discarded them, False if the user cancelled"""
         if not self._current_file or not self._text_area.edit_modified():
             return True
-        answer = messagebox.askyesnocancel(
-            "Unsaved changes", f"Save the changes to {self._file_entry.get()}?", parent=self
-        )
+        answer = EditorDialog.show(self, "ask", "Unsaved changes", f"Save the changes to {self._file_entry.get()}?")
         if answer is None:  # Cancel
             return False
         return self._save_file() if answer else True
