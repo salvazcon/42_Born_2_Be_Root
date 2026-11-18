@@ -4,36 +4,74 @@
 
 Documentacion - https://drive.google.com/drive/folders/1W3xtPNuVMlD9KfL1pCW4qMHRBYVVNFG8?usp=share_link
 
-    def _open_scenario_popup(self):
-        popup = self._scenario_popup
-        if popup is not None and popup.winfo_exists():
-            popup.lift()
+
+class ScenarioPopup(tk.Toplevel):
+    """ "Open scenario": opens one scenario, or loads a folder of scenarios and steps through them (Previous / Next)"""
+
+    _EXTENSIONS = (".json", ".yaml", ".yml")
+
+    def __init__(self, master):
+        super().__init__(master)
+        self._app = master
+        self.title("Scenarios")
+        self.iconbitmap(PATH_TO_ICON)
+        self.resizable(False, False)
+        self._files: list[Path] = []
+        self._index = -1
+
+        single = tk.LabelFrame(self, text="Single scenario", font="Verdana 8 bold", bd=2)
+        single.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
+        ttk.Button(single, text="Open new scenario", width=25,
+                   command=lambda: self._app.open_scenario(parent=self)).grid(row=0, column=0, padx=5, pady=5)
+
+        series = tk.LabelFrame(self, text="Scenario list", font="Verdana 8 bold", bd=2)
+        series.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 10))
+        ttk.Button(series, text="Load folder", width=15, command=self._load_folder).grid(
+            row=0, column=0, padx=5, pady=5)
+        self._folder_label = tk.Label(series, text="No folder loaded", anchor="w", width=40)
+        self._folder_label.grid(row=0, column=1, columnspan=2, sticky="ew", padx=5)
+
+        self._prev_button = ttk.Button(series, text="< Previous", width=15, command=lambda: self._step(-1),
+                                       state="disabled")
+        self._prev_button.grid(row=1, column=0, padx=5, pady=5)
+        self._position_label = tk.Label(series, text="", width=12)
+        self._position_label.grid(row=1, column=1, padx=5)
+        self._next_button = ttk.Button(series, text="Next >", width=15, command=lambda: self._step(1),
+                                       state="disabled")
+        self._next_button.grid(row=1, column=2, padx=5, pady=5)
+
+        self._current_label = tk.Label(series, text="", anchor="w", justify="left", wraplength=380)
+        self._current_label.grid(row=2, column=0, columnspan=3, sticky="ew", padx=5, pady=(0, 5))
+
+        self.bind("<Left>", lambda e: self._step(-1))
+        self.bind("<Right>", lambda e: self._step(1))
+        place_window(self, *SCENARIO_WINDOW_POS)
+
+    def _load_folder(self):
+        folder = filedialog.askdirectory(parent=self, title="Folder of scenarios", initialdir=SCENARIOS_DIR)
+        if not folder:
             return
-        self._scenario_popup = ScenarioPopup(self)
+        files = sorted(p for p in Path(folder).iterdir() if p.suffix.lower() in self._EXTENSIONS)
+        if not files:
+            print(f"[ERROR] Scenario list: there are no scenarios in {folder}")
+            return
+        self._files = files
+        self._index = -1
+        self._folder_label.config(text=f"{Path(folder).name} ({len(files)} scenarios)")
+        print(f"[INFO] Scenario list: {len(files)} scenarios loaded from {folder}")
+        self._step(1)  # applies the first one
 
-    def open_scenario(self, parent: tk.Misc = None):
-        """ Asks for one scenario file and applies it ("Open new scenario")"""
-        path = filedialog.askopenfilename(
-            parent=parent, title="Open scenario", initialdir=SCENARIOS_DIR,
-            filetypes=[("Scenario", "*.json *.yaml *.yml"), ("All files", "*.*")],
-        )
-        if path:
-            self.run_scenario_file(Path(path))
-
-    def run_scenario_file(self, path: Path, confirm: bool = True) -> bool:
-        """ Loads a scenario template and configures the Functions as if the user pressed the buttons.
-        confirm=False: no question before restarting open Functions (stepping through a scenario list)"""
-        try:
-            scenario = load_scenario(path, known_functions=list(self._functions))
-        except ScenarioError as e:
-            print(f"[ERROR] Scenario: {e}")
-            if confirm:
-                messagebox.showerror("Scenario error", str(e))
-            return False
-        affected_open = [f.name for f in scenario.functions if self._function_widgets[f.name]["popup_open"]]
-        if confirm and affected_open and not messagebox.askyesno(
-            "Open scenario", f"{', '.join(affected_open)} will be restarted with the scenario values. Continue?"
-        ):
-            return False
-        apply_scenario(self, scenario)
-        return True
+    def _step(self, delta: int):
+        """ Applies the previous (-1) or next (+1) scenario of the list"""
+        new_index = self._index + delta
+        if not self._files or not 0 <= new_index < len(self._files):
+            return
+        self._index = new_index
+        path = self._files[new_index]
+        print(f"[INFO] Scenario list: {new_index + 1}/{len(self._files)} {path.name}")
+        ok = self._app.run_scenario_file(path, confirm=False)
+        self._position_label.config(text=f"{new_index + 1} / {len(self._files)}")
+        self._current_label.config(text=path.name if ok else f"{path.name}: error, see the console",
+                                   bg=THEME.bg if ok else THEME.error)
+        self._prev_button.config(state="normal" if new_index > 0 else "disabled")
+        self._next_button.config(state="normal" if new_index < len(self._files) - 1 else "disabled")
