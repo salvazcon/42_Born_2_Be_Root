@@ -1,82 +1,69 @@
-    def _build_msg_popup(self, master: tk.Toplevel, msg_name: str, msg_body: MessageBody,
-                         is_mcast: bool) -> DraggableItemManager:
-        """ Contents of a Message config window. Multicast and TCP windows are the same,
-        except that a TCP message also has the destination Function FID"""
-        base_grid = tk.Frame(master, bd=0)
-        base_grid.grid(row=0, column=0, sticky="nsew")
+    def appended_bodies(self) -> list[MessageBody]:
+        """ The MessageBody of every iteration, in the order shown (each item keeps its own)"""
+        return [item.msg_body() for item in self._items]
 
-        # Title: message name (and its rate, only multicast messages are periodic)
-        top_grid = tk.Frame(base_grid, bd=0)
-        top_grid.grid(row=0, column=0, sticky="nw", padx=5, pady=5)
-        tk.Label(top_grid, text=msg_name, font="Verdana 9 bold").grid(row=0, column=0, sticky="nw", padx=5, pady=5)
-        if is_mcast:
-            tk.Label(top_grid, text=f"{msg_body.RATE_HZ}Hz", font="Verdana 9").grid(
-                row=0, column=1, sticky="ne", padx=5, pady=5)
+    def _notify_update(self):
+        """ Tells the window that the iterations changed: counter, (+) button and the Function's message"""
+        entries = [item.entries() for item in self._items]
+        self._update_callback(len(self._items), self._max_iterations, entries, self._msg_body)
 
-        # Iteration counter and (+) button
-        button_grid = tk.Frame(base_grid, bd=0)
-        button_grid.grid(row=2, column=0, columnspan=3, sticky="nsew", padx=5, pady=5)
-        label_it = tk.Label(button_grid, text=f"1/{msg_body.MAX_IT}")
-        label_it.grid(row=0, column=0, columnspan=3, sticky="nsew", padx=0, pady=5)
-        add_button = ttk.Button(button_grid, text="(+)")
-        add_button.grid(row=1, column=0, columnspan=3, sticky="nsew", padx=5, pady=5)
-        row = 2
+    def _create_draggable_msg(self, existing_body: MessageBody = None):
+        if len(self._items) >= self._max_iterations:
+            print(f"[INFO] Cannot add, max iterations ({self._max_iterations}) reached")
+            return
+        msg_body = existing_body if existing_body else self._msg_body.clone()
+        item = DraggableItem(self.get_content_frame(), msg_body=msg_body, manager=self,
+                             it_n=len(self._items) + 1, bg=THEME.panel)
+        self._items.append(item)
+        self._reorder_grid()
+        self._notify_update()
 
-        # TCP only: destination Function
-        dest_fid_combobox = None
-        if not is_mcast:
-            tk.Label(button_grid, text="Function FID: ", width="20", height=1).grid(
-                row=row, column=0, sticky="nsew", padx=5, pady=5)
+    def _all_valid(self, log: bool) -> bool:
+        """ Validates (and stores) the values of every iteration. Checks all of them, to mark every wrong field"""
+        results = [self._validate_msg_callback(item.entries(), item.msg_body(), log=log) for item in self._items]
+        return all(results)
 
-            def refresh_dest_fids():  # every time the list is opened: FIDs change while the program runs
-                values = self._callbacks["known_fids"]()  # every known FID except this Function's own
-                dest_fid_combobox.configure(values=values)
-                if dest_fid_combobox.get() not in values:
-                    dest_fid_combobox.set(values[0] if values else "")
+    def validate_all_entries(self) -> bool:
+        all_valid = self._all_valid(log=True)
+        if all_valid and self._items:
+            self._notify_update()
+        return all_valid
 
-            dest_fid_combobox = ttk.Combobox(button_grid, width="20", state="readonly", postcommand=refresh_dest_fids)
-            refresh_dest_fids()
-            dest_fid_combobox.grid(row=row, column=1, padx=5, pady=5)
-            row += 1
+    def send(self):
+        if not self._items:
+            print("[INFO] Nothing to send")
+            return
+        if not self._all_valid(log=False):
+            return
+        if self._dest_fid_widget and not self._dest_fid_widget.get():
+            print("[ERROR] No destination FID: there is no other Function to send it to")
+            return
+        target_fid = int(self._dest_fid_widget.get()) if self._dest_fid_widget else None
+        self._send_callback(self.appended_bodies(), target_fid)
 
-        # Iterations of the message
-        manager = DraggableItemManager(
-            base_grid,
-            bg=THEME.bg,
-            width=400 if is_mcast else 440,
-            height=460 if is_mcast else 430,
-            msg_body=msg_body,
-            validate_msg_callback=self._modify_msg,
-            send_callback=self._callbacks["send"],
-            update_callback=lambda it_n, max_it, iters, body, lbl=label_it, btn=add_button:
-                self._update_msg_body_it(it_n, max_it, iters, body, lbl, btn),
-            dest_fid_widget=dest_fid_combobox,
-            history=self._msg_config_history.get(msg_name),
-        )
-        add_button.config(command=manager._create_draggable_msg)
-        manager.grid(row=1, column=0, sticky="nw", padx=5, pady=5)
+    def remove_item(self, item: DraggableItem, reorder: bool = True, update: bool = True):
+        if item not in self._items:
+            return
+        self._items.remove(item)
+        item.destroy()
+        if update:
+            self._notify_update()
+        if reorder:
+            self._reorder_grid()
+        if not self._items:  # there is always at least one iteration
+            self._create_draggable_msg()
 
-        # Clear / Manual send / Update values
-        for column, (text, command) in enumerate((("Clear message", manager.clear),
-                                                  ("Manual send", manager.send),
-                                                  ("Update values [↵]", manager.validate_all_entries))):
-            ttk.Button(button_grid, text=text, width="20", command=command).grid(
-                row=row, column=column, sticky="nsew", padx=5, pady=5)
-        master.bind("<Return>", lambda e: manager.validate_all_entries())
-        row += 1
+        # past the middle of the item above or below: swap with it
+        if idx > 0 and y_root < self._middle_y(self._items[idx - 1]):
+            self._swap(idx, idx - 1)
+        elif idx < len(self._items) - 1 and y_root > self._middle_y(self._items[idx + 1]):
+            self._swap(idx, idx + 1)
 
-        # Value String + Fill in
-        csv_base = tk.Frame(button_grid, bd=0)
-        csv_base.grid(row=row, column=0, columnspan=3, sticky="nsew")
-        tk.Label(csv_base, text="Value String:").grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
-        csv_var = tk.StringVar()
-        csv_entry = tk.Entry(csv_base, textvariable=csv_var, width=30 if is_mcast else 35, bg=THEME.field)
-        csv_entry.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+    @staticmethod
+    def _middle_y(item: DraggableItem) -> int:
+        return item.winfo_rooty() + item.winfo_height() // 2
 
-        def fill_in():  # red until a Fill in works (wrong text, number of values or a value out of range)
-            ok = manager.fill_from_csv(csv_var.get())
-            csv_entry.config(bg=THEME.field if ok else THEME.error)
-
-        ttk.Button(csv_base, text="Fill in", width="20", command=fill_in).grid(
-            row=0, column=2, sticky="nsew", padx=5, pady=5)
-        return manager
+    def _swap(self, i: int, j: int):
+        self._items[i], self._items[j] = self._items[j], self._items[i]
+        self._order_changed = True
+        self._reorder_grid()
