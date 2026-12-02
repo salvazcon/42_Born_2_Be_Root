@@ -1,14 +1,23 @@
-        # past the middle of the item above or below: swap with it
-        if idx > 0 and y_root < self._middle_y(self._items[idx - 1]):
-            self._swap(idx, idx - 1)
-        elif idx < len(self._items) - 1 and y_root > self._middle_y(self._items[idx + 1]):
-            self._swap(idx, idx + 1)
+# ctypes limits
+@dataclass(frozen=True)
+class Limits:
+    """ Valid range of a ctypes field: min <= value <= max"""
+    min: int
+    max: int
 
-    @staticmethod
-    def _middle_y(item: DraggableItem) -> int:
-        return item.winfo_rooty() + item.winfo_height() // 2
+    def contains(self, value: int) -> bool:
+        return self.min <= value <= self.max
 
-    def _swap(self, i: int, j: int):
-        self._items[i], self._items[j] = self._items[j], self._items[i]
-        self._order_changed = True
-        self._reorder_grid()
+CTYPES_LIMITS = {
+    ctypes.c_uint8: Limits(0, 255),
+    ctypes.c_char: Limits(0, 255),
+    ctypes.c_uint16: Limits(0, 65535),
+    ctypes.c_uint32: Limits(0, 4294967295),
+    ctypes.c_int8: Limits(-128, 127),
+    ctypes.c_int16: Limits(-32768, 32767),
+    ctypes.c_int32: Limits(-2147483648, 2147483647)
+}
+
+def field_limits(field_type) -> Limits | None:
+    """ Limits of a ctypes field type (an array field: of its elements), None if it has no limits"""
+    return CTYPES_LIMITS.get(field_type._type_ if hasattr(field_type, "_length_") else field_type)
